@@ -1,0 +1,56 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+backend/venv/
+
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+backend/.env
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Test and tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+
+# Local databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+
+# Customer datasets and generated prediction files
+backend/data/*.csv
+backend/data/**/*.csv
+backend/data/uploads/
+
+# Temporary and backup source files
+*.bak
+*.bak2
+
+# Logs
+*.log
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+build/
+
+# Local frontend environment variables
+.env.local
+.env.development.local
+.env.production.local

@@ -23,6 +23,7 @@ class RiskSummaryResponse(BaseModel):
 
 class RiskCustomer(BaseModel):
     customer_id: str
+    customer_name: str | None = None
     churn_probability: float
     prediction: int
     risk_category: str

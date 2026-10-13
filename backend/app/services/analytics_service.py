@@ -133,8 +133,12 @@ def get_risk_customers(
             f"Missing required columns: {missing_columns}"
         )
 
+    output_columns = required_columns.copy()
+    if "customer_name" in df.columns:
+        output_columns.insert(1, "customer_name")
+
     customers = (
-        df[required_columns]
+        df[output_columns]
         .sort_values(
             by="churn_probability",
             ascending=False
@@ -145,6 +149,13 @@ def get_risk_customers(
     return [
         {
             "customer_id": str(row["customer_id"]),
+            "customer_name": (
+                str(row["customer_name"]).strip()
+                if "customer_name" in customers.columns
+                and pd.notna(row.get("customer_name"))
+                and str(row["customer_name"]).strip()
+                else None
+            ),
             "churn_probability": float(
                 row["churn_probability"]
             ),

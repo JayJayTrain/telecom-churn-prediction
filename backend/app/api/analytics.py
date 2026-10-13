@@ -6,7 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.db.models import CustomerUsage, ChurnPrediction
+from app.db.models import Customer, CustomerUsage, ChurnPrediction
 from app.services.analytics_service import (
     calculate_analytics,
     calculate_risk_summary,
@@ -76,7 +76,7 @@ def latest_predictions_dataframe(db: Session) -> pd.DataFrame:
     )
 
     records = (
-        db.query(ChurnPrediction, CustomerUsage)
+        db.query(ChurnPrediction, CustomerUsage, Customer.customer_name)
         .join(
             latest_ids,
             ChurnPrediction.id == latest_ids.c.prediction_id,
@@ -85,13 +85,18 @@ def latest_predictions_dataframe(db: Session) -> pd.DataFrame:
             CustomerUsage,
             ChurnPrediction.usage_id == CustomerUsage.id,
         )
+        .outerjoin(
+            Customer,
+            Customer.customer_id == ChurnPrediction.customer_id,
+        )
         .all()
     )
 
     rows = []
-    for prediction, usage in records:
+    for prediction, usage, customer_name in records:
         row = {
             "customer_id": prediction.customer_id,
+            "customer_name": customer_name,
             "churn_probability": prediction.churn_probability,
             "prediction": prediction.prediction,
             "risk_category": prediction.risk_category,
@@ -104,6 +109,7 @@ def latest_predictions_dataframe(db: Session) -> pd.DataFrame:
         rows,
         columns=[
             "customer_id",
+            "customer_name",
             "churn_probability",
             "prediction",
             "risk_category",

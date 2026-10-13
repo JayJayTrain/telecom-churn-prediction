@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
@@ -38,13 +39,29 @@ def predict(customer: CustomerData):
     return predict_churn(customer.model_dump())
 
 
-def get_or_create_customer(db: Session, customer_id: str) -> Customer:
+def get_or_create_customer(
+    db: Session,
+    customer_id: str,
+    customer_name: str | None = None,
+) -> Customer:
+    if customer_name is not None:
+        customer_name = customer_name.strip() or None
+        if customer_name is not None and len(customer_name) > 255:
+            raise ValueError(
+                f"customer_name for {customer_id} exceeds 255 characters."
+            )
+
     customer = db.get(Customer, customer_id)
 
     if customer is None:
-        customer = Customer(customer_id=customer_id)
+        customer = Customer(
+            customer_id=customer_id,
+            customer_name=customer_name,
+        )
         db.add(customer)
         db.flush()
+    elif customer_name is not None:
+        customer.customer_name = customer_name
 
     return customer
 
@@ -194,7 +211,19 @@ async def predict_batch_customers(
         for _, row in results.iterrows():
             customer_id = str(row["customer_id"])
 
-            get_or_create_customer(db, customer_id)
+            raw_name = row.get("customer_name")
+            customer_name = (
+                str(raw_name).strip()
+                if pd.notna(raw_name)
+                else None
+            )
+            customer_name = customer_name or None
+
+            get_or_create_customer(
+                db,
+                customer_id,
+                customer_name,
+            )
 
             usage = get_or_create_usage(db, customer_id, row)
 
@@ -246,3 +275,23 @@ async def predict_batch_customers(
         "model_version": MODEL_VERSION,
         "message": "Batch predictions completed and saved to PostgreSQL.",
     }
+
+@router.get("/download/{filename}")
+def download_prediction_csv(filename: str):
+    safe_filename = Path(filename).name
+
+    if safe_filename != filename or not safe_filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Invalid download filename.")
+
+    upload_root = Path(UPLOAD_DIR).resolve()
+    output_path = (upload_root / safe_filename).resolve()
+
+    if output_path.parent != upload_root or not output_path.is_file():
+        raise HTTPException(status_code=404, detail="Prediction CSV file not found.")
+
+    return FileResponse(
+        path=str(output_path),
+        media_type="text/csv",
+        filename=safe_filename,
+    )
+

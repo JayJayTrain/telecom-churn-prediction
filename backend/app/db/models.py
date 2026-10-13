@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 from sqlalchemy import (
@@ -13,6 +13,8 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    Date,
+
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,6 +26,9 @@ class Customer(Base):
 
     customer_id: Mapped[str] = mapped_column(
         String(128), primary_key=True
+    )
+    customer_name: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -38,6 +43,11 @@ class Customer(Base):
     predictions: Mapped[list[ChurnPrediction]] = relationship(
         back_populates="customer",
         cascade="all, delete-orphan",
+    )
+    profile: Mapped[Optional["CustomerProfile"]] = relationship(
+    back_populates="customer",
+    cascade="all, delete-orphan",
+    uselist=False,
     )
 
 
@@ -173,6 +183,57 @@ class ChurnPrediction(Base):
     usage_record: Mapped[Optional[CustomerUsage]] = relationship(
         back_populates="predictions"
     )
+
+class CustomerProfile(Base):
+    __tablename__ = "customer_profiles"
+
+    customer_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("customers.customer_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+
+    date_of_birth: Mapped[Optional[date]] = mapped_column(
+        Date,
+        nullable=True,
+    )
+    tenure_months: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+    customer_type: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+    tariff_plan: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    region: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    subscription_date: Mapped[Optional[date]] = mapped_column(
+        Date,
+        nullable=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    customer: Mapped["Customer"] = relationship(
+        back_populates="profile",
+    )
+
 
 
 Index(

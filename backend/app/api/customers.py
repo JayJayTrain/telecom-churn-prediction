@@ -24,6 +24,7 @@ def serialize_profile(profile):
 
     return {
         "customer_id": profile.customer_id,
+        "phone_number": profile.phone_number,
         "date_of_birth": profile.date_of_birth,
         "tenure_months": profile.tenure_months,
         "customer_type": profile.customer_type,

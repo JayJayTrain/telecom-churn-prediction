@@ -5,6 +5,7 @@ from app.api.data import router as data_router
 from app.api.prediction import router as prediction_router
 from app.api.analytics import router as analytics_router
 from app.api.customers import router as customers_router
+from app.api.assistant import router as assistant_router
 
 
 app = FastAPI(
@@ -31,6 +32,7 @@ app.include_router(data_router)
 app.include_router(prediction_router)
 app.include_router(analytics_router)
 app.include_router(customers_router)
+app.include_router(assistant_router)
 
 
 @app.get("/")

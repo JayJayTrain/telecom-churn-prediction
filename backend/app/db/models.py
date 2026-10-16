@@ -193,6 +193,10 @@ class CustomerProfile(Base):
         primary_key=True,
     )
 
+    phone_number: Mapped[Optional[str]] = mapped_column(
+        String(32),
+        nullable=True,
+    )
     date_of_birth: Mapped[Optional[date]] = mapped_column(
         Date,
         nullable=True,

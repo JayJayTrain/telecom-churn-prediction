@@ -6,7 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.db.models import Customer, CustomerUsage, ChurnPrediction
+from app.db.models import Customer, CustomerProfile, CustomerUsage, ChurnPrediction
 from app.services.analytics_service import (
     calculate_analytics,
     calculate_risk_summary,
@@ -392,4 +392,242 @@ def get_customer_risk_movement(
             for customer in customers
         ),
         "customers": customers[:limit],
+    }
+
+
+@router.get("/customer-profiles")
+def get_customer_profile_analytics(db: Session = Depends(get_db)):
+    """
+    Analyse customer profiles and their latest saved churn predictions.
+
+    The endpoint includes customers without profiles or predictions.
+    Missing categorical values are grouped as Unknown.
+    """
+    from collections import defaultdict
+    from datetime import date
+
+    latest_ids = (
+        db.query(
+            func.max(ChurnPrediction.id).label("prediction_id"),
+            ChurnPrediction.customer_id.label("customer_id"),
+        )
+        .group_by(ChurnPrediction.customer_id)
+        .subquery()
+    )
+
+    records = (
+        db.query(Customer, CustomerProfile, ChurnPrediction)
+        .outerjoin(
+            CustomerProfile,
+            CustomerProfile.customer_id == Customer.customer_id,
+        )
+        .outerjoin(
+            latest_ids,
+            latest_ids.c.customer_id == Customer.customer_id,
+        )
+        .outerjoin(
+            ChurnPrediction,
+            ChurnPrediction.id == latest_ids.c.prediction_id,
+        )
+        .all()
+    )
+
+    today = date.today()
+
+    def category(value):
+        if value is None or not str(value).strip():
+            return "Unknown"
+        return str(value).strip()
+
+    def age_for(dob):
+        if not dob or dob > today:
+            return None
+        return today.year - dob.year - (
+            (today.month, today.day) < (dob.month, dob.day)
+        )
+
+    def age_band(age):
+        if age is None:
+            return "Unknown"
+        if age < 18:
+            return "Under 18"
+        if age <= 24:
+            return "18-24"
+        if age <= 34:
+            return "25-34"
+        if age <= 44:
+            return "35-44"
+        if age <= 54:
+            return "45-54"
+        return "55+"
+
+    def tenure_band(months):
+        if months is None or months < 0:
+            return "Unknown"
+        if months <= 3:
+            return "0-3 months"
+        if months <= 12:
+            return "4-12 months"
+        if months <= 24:
+            return "13-24 months"
+        if months <= 60:
+            return "25-60 months"
+        return "Over 60 months"
+
+    def cohort_band(subscription_date):
+        return (
+            subscription_date.strftime("%Y-%m")
+            if subscription_date
+            else "Unknown"
+        )
+
+    rows = []
+    profile_field_counts = {
+        "phone_number": 0,
+        "date_of_birth": 0,
+        "tenure_months": 0,
+        "customer_type": 0,
+        "tariff_plan": 0,
+        "region": 0,
+        "subscription_date": 0,
+    }
+    customers_with_profile = 0
+    customers_with_prediction = 0
+
+    for customer, profile, prediction in records:
+        if profile is not None:
+            customers_with_profile += 1
+            for field in profile_field_counts:
+                value = getattr(profile, field, None)
+                if value is not None and (
+                    not isinstance(value, str) or value.strip()
+                ):
+                    profile_field_counts[field] += 1
+
+        if prediction is not None:
+            customers_with_prediction += 1
+
+        dob = profile.date_of_birth if profile else None
+        tenure = profile.tenure_months if profile else None
+        subscription_date = (
+            profile.subscription_date if profile else None
+        )
+
+        rows.append({
+            "customer_id": customer.customer_id,
+            "customer_type": category(
+                profile.customer_type if profile else None
+            ),
+            "tariff_plan": category(
+                profile.tariff_plan if profile else None
+            ),
+            "region": category(profile.region if profile else None),
+            "tenure_band": tenure_band(tenure),
+            "age_group": age_band(age_for(dob)),
+            "subscription_cohort": cohort_band(subscription_date),
+            "risk_category": (
+                prediction.risk_category.upper()
+                if prediction and prediction.risk_category
+                else None
+            ),
+            "prediction": prediction.prediction if prediction else None,
+            "churn_probability": (
+                prediction.churn_probability
+                if prediction else None
+            ),
+        })
+
+    def make_breakdown(field):
+        groups = defaultdict(list)
+        for row in rows:
+            groups[row[field]].append(row)
+
+        result = []
+        for name, members in groups.items():
+            predicted = [
+                item for item in members
+                if item["risk_category"] is not None
+            ]
+            probabilities = [
+                float(item["churn_probability"])
+                for item in predicted
+                if item["churn_probability"] is not None
+            ]
+
+            result.append({
+                "name": name,
+                "customer_count": len(members),
+                "predicted_customers": len(predicted),
+                "high_risk": sum(
+                    item["risk_category"] == "HIGH_RISK"
+                    for item in predicted
+                ),
+                "medium_risk": sum(
+                    item["risk_category"] == "MEDIUM_RISK"
+                    for item in predicted
+                ),
+                "low_risk": sum(
+                    item["risk_category"] == "LOW_RISK"
+                    for item in predicted
+                ),
+                "predicted_churn": sum(
+                    item["prediction"] == 1
+                    for item in predicted
+                ),
+                "average_churn_probability": round(
+                    sum(probabilities) / len(probabilities), 4
+                ) if probabilities else None,
+            })
+
+        return sorted(
+            result,
+            key=lambda item: (
+                item["name"] == "Unknown",
+                item["name"].casefold(),
+            ),
+        )
+
+    total_customers = len(rows)
+
+    return {
+        "generated_at": datetime.now(timezone.utc),
+        "summary": {
+            "total_customers": total_customers,
+            "customers_with_profile": customers_with_profile,
+            "customers_without_profile": (
+                total_customers - customers_with_profile
+            ),
+            "customers_with_prediction": customers_with_prediction,
+            "profile_coverage_percent": round(
+                customers_with_profile / total_customers * 100, 2
+            ) if total_customers else 0.0,
+            "profile_field_completion": {
+                field: {
+                    "populated": count,
+                    "missing": total_customers - count,
+                    "completion_percent": round(
+                        count / total_customers * 100, 2
+                    ) if total_customers else 0.0,
+                }
+                for field, count in profile_field_counts.items()
+            },
+        },
+        "breakdowns": {
+            "tariff_plan": make_breakdown("tariff_plan"),
+            "customer_type": make_breakdown("customer_type"),
+            "region": make_breakdown("region"),
+            "tenure": make_breakdown("tenure_band"),
+            "age_group": make_breakdown("age_group"),
+            "subscription_cohort": make_breakdown(
+                "subscription_cohort"
+            ),
+        },
+        "notes": [
+            "Risk counts use each customer's latest saved prediction.",
+            "Predicted churn is not confirmed historical churn.",
+            "Customers without a prediction are included in customer "
+            "counts but excluded from risk and probability calculations.",
+            "Missing profile values are grouped under Unknown.",
+            "Subscription cohorts are grouped by calendar month.",
+        ],
     }

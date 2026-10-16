@@ -23,6 +23,7 @@ import {
   X,
   Phone,
   MessageSquare,
+  Send,
   Wallet,
   CalendarClock,
 } from 'lucide-react';
@@ -45,6 +46,7 @@ import {
   getUsageAnalytics,
   getRiskHistory,
   getRiskMovement,
+  askAssistant as askAssistantApi,
   uploadCustomerCsv,
   runBatchPrediction,
   getPredictionDownloadUrl,
@@ -85,7 +87,7 @@ const RISK_COLORS = {
 const navigation = [
   { label: 'Overview', icon: LayoutDashboard },
   { label: 'Customers', icon: Users },
-  { label: 'Risk analytics', icon: Activity },
+  { label: 'AICHurn Analytics', icon: Activity },
   { label: 'Data imports', icon: FileUp },
 ];
 
@@ -135,6 +137,20 @@ function App() {
   const [importError, setImportError] = useState('');
   const [importMessage, setImportMessage] = useState('');
 
+  const [assistantQuestion, setAssistantQuestion] = useState('');
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const [assistantError, setAssistantError] = useState('');
+  const [assistantMessages, setAssistantMessages] = useState<
+    { role: 'user' | 'assistant'; text: string; basis?: string }[]
+  >([
+    {
+      role: 'assistant',
+      text: 'Hello! I can analyse your saved churn predictions and customer usage. Ask me about high-risk customers, inactivity, or risk distribution.',
+      basis: 'Connected to the AICHurn analytics assistant.',
+    },
+  ]);
+
+
   // Dedicated Subscriber Registry state
   const [subscriberId, setSubscriberId] = useState('');
   const [subscriber, setSubscriber] = useState<SubscriberDetail | null>(null);
@@ -145,6 +161,7 @@ function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileForm, setProfileForm] = useState<SubscriberProfileUpdate>({
+    phone_number: null,
     date_of_birth: null,
     tenure_months: null,
     customer_type: null,
@@ -268,6 +285,7 @@ function App() {
     if (!subscriber) return;
 
     setProfileForm({
+      phone_number: subscriber.profile?.phone_number ?? null,
       date_of_birth: subscriber.profile?.date_of_birth ?? null,
       tenure_months: subscriber.profile?.tenure_months ?? null,
       customer_type: subscriber.profile?.customer_type ?? null,
@@ -289,6 +307,7 @@ function App() {
     setSubscriberMessage('');
 
     const payload: SubscriberProfileUpdate = {
+      phone_number: profileForm.phone_number?.trim() || null,
       date_of_birth: profileForm.date_of_birth || null,
       tenure_months: profileForm.tenure_months,
       customer_type: profileForm.customer_type?.trim() || null,
@@ -460,6 +479,51 @@ function App() {
           : []),
       ]
     : [];
+
+
+  async function submitAssistantQuestion(questionOverride?: string) {
+    const question = (questionOverride ?? assistantQuestion).trim();
+
+    if (!question || assistantBusy) return;
+
+    setAssistantMessages((current) => [
+      ...current,
+      { role: 'user', text: question },
+    ]);
+
+    setAssistantQuestion('');
+    setAssistantError('');
+    setAssistantBusy(true);
+
+    try {
+      const result = await askAssistantApi(question);
+
+      setAssistantMessages((current) => [
+        ...current,
+        {
+          role: 'assistant',
+          text: result.answer,
+          basis: result.data_basis,
+        },
+      ]);
+    } catch (err) {
+      const error = err as {
+        response?: { data?: { detail?: string } };
+        message?: string;
+      };
+
+      const detail =
+        error.response?.data?.detail ||
+        error.message ||
+        'Unknown error';
+
+      setAssistantError(
+        'Could not get an answer from the assistant API: ' + detail
+      );
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
 
   return (
     <div className="app-shell">
@@ -794,6 +858,7 @@ function App() {
                       </div>
                     </div>
                     <div className="subscriber-detail-grid">
+                      <div><span>Phone number</span><strong>{subscriber.profile?.phone_number || 'Not provided'}</strong></div>
                       <div><span>Date of birth</span><strong>{subscriber.profile?.date_of_birth || 'Not provided'}</strong></div>
                       <div><span>Tenure</span><strong>{subscriber.profile?.tenure_months != null ? `${subscriber.profile.tenure_months} months` : 'Not provided'}</strong></div>
                       <div><span>Customer type</span><strong>{subscriber.profile?.customer_type || 'Not provided'}</strong></div>
@@ -909,6 +974,20 @@ function App() {
                       onSubmit={saveProfile}
                     >
                       <label>
+                        Phone number
+                        <input
+                          type="tel"
+                          autoComplete="tel"
+                          inputMode="tel"
+                          placeholder="e.g. 0712345678 or +254712345678"
+                          value={profileForm.phone_number ?? ''}
+                          onChange={(event) => setProfileForm((current) => ({
+                            ...current,
+                            phone_number: event.target.value || null,
+                          }))}
+                        />
+                      </label>
+                      <label>
                         Date of birth
                         <input
                           type="date"
@@ -933,36 +1012,95 @@ function App() {
                       </label>
                       <label>
                         Customer type
-                        <input
-                          type="text"
-                          placeholder="e.g. Prepaid or Postpaid"
+                        <select
                           value={profileForm.customer_type ?? ''}
                           onChange={(event) => setProfileForm((current) => ({
                             ...current, customer_type: event.target.value || null,
                           }))}
-                        />
+                        >
+                          <option value="">Select customer type</option>
+                          {profileForm.customer_type &&
+                            !['Prepaid', 'Postpaid', 'Business/Enterprise'].includes(profileForm.customer_type) && (
+                              <option value={profileForm.customer_type}>
+                                {profileForm.customer_type} (existing value)
+                              </option>
+                            )}
+                          <option value="Prepaid">Prepaid</option>
+                          <option value="Postpaid">Postpaid</option>
+                          <option value="Business/Enterprise">Business/Enterprise</option>
+                        </select>
                       </label>
                       <label>
                         Tariff plan
-                        <input
-                          type="text"
-                          placeholder="Enter tariff plan"
+                        <select
                           value={profileForm.tariff_plan ?? ''}
                           onChange={(event) => setProfileForm((current) => ({
                             ...current, tariff_plan: event.target.value || null,
                           }))}
-                        />
+                        >
+                          <option value="">Select tariff plan</option>
+                          {profileForm.tariff_plan &&
+                            ![
+                              'Smarta 1000',
+                              'Smarta 1500',
+                              'Amazing 3GB',
+                              'Amazing 8GB',
+                              'Amazing 25GB',
+                              'Amazing 55GB',
+                              'UnlimiNET 1000',
+                              'Tubonge Monthly',
+                              'Tubonge All-Net Monthly',
+                            ].includes(profileForm.tariff_plan) && (
+                              <option value={profileForm.tariff_plan}>
+                                {profileForm.tariff_plan} (existing value)
+                              </option>
+                            )}
+                          <optgroup label="Smarta Monthly Bundles">
+                            <option value="Smarta 1000">Smarta 1000 — KES 1,000</option>
+                            <option value="Smarta 1500">Smarta 1500 — KES 1,500</option>
+                          </optgroup>
+                          <optgroup label="Amazing Monthly Data">
+                            <option value="Amazing 3GB">Amazing 3GB — KES 250</option>
+                            <option value="Amazing 8GB">Amazing 8GB — KES 500</option>
+                            <option value="Amazing 25GB">Amazing 25GB — KES 1,000</option>
+                            <option value="Amazing 55GB">Amazing 55GB — KES 2,000</option>
+                          </optgroup>
+                          <optgroup label="UnlimiNET">
+                            <option value="UnlimiNET 1000">UnlimiNET 1000 — KES 1,000</option>
+                          </optgroup>
+                          <optgroup label="Tubonge Voice">
+                            <option value="Tubonge Monthly">Tubonge Monthly — KES 150</option>
+                            <option value="Tubonge All-Net Monthly">Tubonge All-Net Monthly — KES 250</option>
+                          </optgroup>
+                        </select>
                       </label>
                       <label>
-                        Region
-                        <input
-                          type="text"
-                          placeholder="Enter subscriber region"
+                        Region (former province)
+                        <select
                           value={profileForm.region ?? ''}
                           onChange={(event) => setProfileForm((current) => ({
                             ...current, region: event.target.value || null,
                           }))}
-                        />
+                        >
+                          <option value="">Select region</option>
+                          {profileForm.region &&
+                            ![
+                              'Central', 'Coast', 'Eastern', 'Nairobi',
+                              'North Eastern', 'Nyanza', 'Rift Valley', 'Western',
+                            ].includes(profileForm.region) && (
+                              <option value={profileForm.region}>
+                                {profileForm.region} (existing value)
+                              </option>
+                            )}
+                          <option value="Central">Central</option>
+                          <option value="Coast">Coast</option>
+                          <option value="Eastern">Eastern</option>
+                          <option value="Nairobi">Nairobi</option>
+                          <option value="North Eastern">North Eastern</option>
+                          <option value="Nyanza">Nyanza</option>
+                          <option value="Rift Valley">Rift Valley</option>
+                          <option value="Western">Western</option>
+                        </select>
                       </label>
                       <label>
                         Subscription date
@@ -995,7 +1133,7 @@ function App() {
             </section>
           )}
 
-          {activePage !== 'Data imports' && activePage !== 'Customers' && (
+          {activePage === 'Overview' && (
             <>
           {error && (
             <section className="demo-banner" role="alert">
@@ -1528,6 +1666,441 @@ function App() {
           </section>
 
             </>
+          )}
+
+
+
+          {activePage === 'AICHurn Analytics' && (
+            <>
+              <section className="kpi-grid">
+                <article className="kpi-card">
+                  <div className="kpi-top">
+                    <span>Total customers</span>
+                    <div className="kpi-icon blue"><Users size={18} /></div>
+                  </div>
+                  <div className="kpi-value">
+                    {riskSummary?.total_customers ?? '—'}
+                  </div>
+                  <p>Customers in the saved risk analysis</p>
+                </article>
+
+                <article className="kpi-card">
+                  <div className="kpi-top">
+                    <span>High risk</span>
+                    <div className="kpi-icon red"><Activity size={18} /></div>
+                  </div>
+                  <div className="kpi-value">
+                    {riskSummary?.high_risk ?? '—'}
+                  </div>
+                  <p>
+                    {riskSummary
+                      ? `${formatNumber(riskSummary.high_risk_percentage)}% of customers`
+                      : 'Risk distribution unavailable'}
+                  </p>
+                </article>
+
+                <article className="kpi-card">
+                  <div className="kpi-top">
+                    <span>Medium risk</span>
+                    <div className="kpi-icon violet"><Activity size={18} /></div>
+                  </div>
+                  <div className="kpi-value">
+                    {riskSummary?.medium_risk ?? '—'}
+                  </div>
+                  <p>
+                    {riskSummary
+                      ? `${formatNumber(riskSummary.medium_risk_percentage)}% of customers`
+                      : 'Risk distribution unavailable'}
+                  </p>
+                </article>
+
+                <article className="kpi-card">
+                  <div className="kpi-top">
+                    <span>Low risk</span>
+                    <div className="kpi-icon green"><ShieldCheck size={18} /></div>
+                  </div>
+                  <div className="kpi-value">
+                    {riskSummary?.low_risk ?? '—'}
+                  </div>
+                  <p>
+                    {riskSummary
+                      ? `${formatNumber(riskSummary.low_risk_percentage)}% of customers`
+                      : 'Risk distribution unavailable'}
+                  </p>
+                </article>
+              </section>
+
+              <section className="panel customers-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Churn risk distribution</h2>
+                    <p>Share of customers in each predicted risk category</p>
+                  </div>
+                </div>
+
+                <div className="risk-distribution-list">
+                  {[
+                    {
+                      key: 'high',
+                      label: 'High risk',
+                      count: riskSummary?.high_risk ?? 0,
+                      percentage: riskSummary?.high_risk_percentage ?? 0,
+                    },
+                    {
+                      key: 'medium',
+                      label: 'Medium risk',
+                      count: riskSummary?.medium_risk ?? 0,
+                      percentage: riskSummary?.medium_risk_percentage ?? 0,
+                    },
+                    {
+                      key: 'low',
+                      label: 'Low risk',
+                      count: riskSummary?.low_risk ?? 0,
+                      percentage: riskSummary?.low_risk_percentage ?? 0,
+                    },
+                  ].map((item) => (
+                    <div className="risk-distribution-row" key={item.key}>
+                      <div className="risk-distribution-label">
+                        <span>{item.label}</span>
+                        <strong>
+                          {item.count} customers · {formatNumber(item.percentage)}%
+                        </strong>
+                      </div>
+                      <div className="risk-distribution-track">
+                        <div
+                          className={`risk-distribution-fill ${item.key}`}
+                          style={{
+                            width: `${Math.max(0, Math.min(100, item.percentage))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="panel customers-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Usage analytics by risk</h2>
+                    <p>Compare airtime, data consumption, calls and inactivity</p>
+                  </div>
+                </div>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Risk category</th>
+                        <th>Customers</th>
+                        <th>Avg. airtime (KES)</th>
+                        <th>Avg. data (MB)</th>
+                        <th>Avg. call minutes</th>
+                        <th>Avg. SMS</th>
+                        <th>Avg. mobile-money transactions</th>
+                        <th>Days inactive</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {usageRows.map((row) => {
+                        const item = usage?.[row.key];
+                        if (!item) return null;
+
+                        return (
+                          <tr key={row.key}>
+                            <td>
+                              <span className={`risk-badge badge-${row.key.replace('_risk', '')}`}>
+                                <span />{row.label}
+                              </span>
+                            </td>
+                            <td>{item.customer_count}</td>
+                            <td>{formatNumber(item.average_airtime_spend)}</td>
+                            <td>{formatNumber(item.average_data_usage_mb)}</td>
+                            <td>{formatNumber(item.average_call_minutes)}</td>
+                            <td>{formatNumber(item.average_sms_count)}</td>
+                            <td>{formatNumber(item.average_mobile_money_transactions)}</td>
+                            <td>{formatNumber(item.average_days_since_last_activity)}</td>
+                          </tr>
+                        );
+                      })}
+                      {!usage && (
+                        <tr>
+                          <td colSpan={8} className="empty-state">
+                            Usage analytics are loading or unavailable.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="panel customers-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Customer risk movement</h2>
+                    <p>Compare customers' two latest saved predictions</p>
+                  </div>
+                </div>
+
+                <div className="kpi-grid">
+                  <article className="kpi-card">
+                    <div className="kpi-top">
+                      <span>Customers compared</span>
+                      <div className="kpi-icon blue"><Users size={18} /></div>
+                    </div>
+                    <div className="kpi-value">{movement?.customers_compared ?? '—'}</div>
+                  </article>
+                  <article className="kpi-card">
+                    <div className="kpi-top">
+                      <span>Increasing risk</span>
+                      <div className="kpi-icon red"><ArrowUpRight size={18} /></div>
+                    </div>
+                    <div className="kpi-value">{movement?.increasing ?? '—'}</div>
+                  </article>
+                  <article className="kpi-card">
+                    <div className="kpi-top">
+                      <span>Decreasing risk</span>
+                      <div className="kpi-icon green"><ArrowDownRight size={18} /></div>
+                    </div>
+                    <div className="kpi-value">{movement?.decreasing ?? '—'}</div>
+                  </article>
+                  <article className="kpi-card">
+                    <div className="kpi-top">
+                      <span>Unchanged risk</span>
+                      <div className="kpi-icon violet"><Activity size={18} /></div>
+                    </div>
+                    <div className="kpi-value">{movement?.unchanged ?? '—'}</div>
+                  </article>
+                </div>
+
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Customer ID</th>
+                        <th>Previous risk</th>
+                        <th>Current risk</th>
+                        <th>Previous probability</th>
+                        <th>Current probability</th>
+                        <th>Change</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {movement?.customers.slice(0, 10).map((customer) => (
+                        <tr key={customer.customer_id}>
+                          <td>{customer.customer_id}</td>
+                          <td>{customer.previous_risk_category.replace('_', ' ')}</td>
+                          <td>{customer.current_risk_category.replace('_', ' ')}</td>
+                          <td>{formatPercent(customer.previous_probability)}</td>
+                          <td>{formatPercent(customer.current_probability)}</td>
+                          <td>
+                            {customer.probability_change > 0 ? '+' : ''}
+                            {formatPercent(customer.probability_change)}
+                          </td>
+                        </tr>
+                      ))}
+                      {movement && movement.customers.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="empty-state">
+                            No customer risk movement is available yet.
+                          </td>
+                        </tr>
+                      )}
+                      {!movement && (
+                        <tr>
+                          <td colSpan={6} className="empty-state">
+                            Risk movement is loading or unavailable.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="panel customers-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Recent churn risk history</h2>
+                    <p>
+                      Daily saved prediction totals from the requested history window
+                      {history ? ` (${history.days_requested} days)` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Total customers</th>
+                        <th>High risk</th>
+                        <th>Medium risk</th>
+                        <th>Low risk</th>
+                        <th>Average churn probability</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history?.history.slice(-7).map((day) => (
+                        <tr key={day.date}>
+                          <td>{day.date}</td>
+                          <td>{day.total_customers}</td>
+                          <td>{day.high_risk}</td>
+                          <td>{day.medium_risk}</td>
+                          <td>{day.low_risk}</td>
+                          <td>{formatPercent(day.average_churn_probability)}</td>
+                        </tr>
+                      ))}
+                      {history && history.history.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="empty-state">
+                            No historical prediction data is available yet.
+                          </td>
+                        </tr>
+                      )}
+                      {!history && (
+                        <tr>
+                          <td colSpan={6} className="empty-state">
+                            Risk history is loading or unavailable.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {history?.note && <p className="page-subtitle">{history.note}</p>}
+              </section>
+            </>
+          )}
+
+          {activePage === 'AICHurn Analytics' && (
+            <section
+              className="panel assistant-panel"
+              aria-labelledby="assistant-title"
+            >
+              <div className="panel-heading assistant-heading">
+                <div className="assistant-title-wrap">
+                  <div className="assistant-icon">
+                    <MessageSquare size={19} />
+                  </div>
+                  <div>
+                    <h2 id="assistant-title">AICHurn Assistant</h2>
+                    <p>
+                      Ask questions about your churn analytics and
+                      customer behaviour
+                    </p>
+                  </div>
+                </div>
+
+                <span className="assistant-status">
+                  <span className="assistant-status-dot" />
+                  Assistant interface ready
+                </span>
+              </div>
+
+              <div
+                className="assistant-suggestions"
+                aria-label="Suggested questions"
+              >
+                {[
+                  'How many customers are at high risk?',
+                  'Which customers have been inactive the longest?',
+                  'Who has the highest churn risk?',
+                  'Could network quality be contributing to churn?',
+                ].map((question) => (
+                  <button
+                    key={question}
+                    type="button"
+                    className="assistant-suggestion"
+                    disabled={assistantBusy}
+                    onClick={() => void submitAssistantQuestion(question)}
+                  >
+                    {question}
+                    <ArrowRight size={14} />
+                  </button>
+                ))}
+              </div>
+
+              <div className="assistant-conversation" aria-live="polite">
+                {assistantMessages.map((message, index) => (
+                  <div
+                    className={
+                      'assistant-message ' +
+                      (message.role === 'user'
+                        ? 'assistant-message-user'
+                        : 'assistant-message-bot')
+                    }
+                    key={`${index}-${message.role}`}
+                  >
+                    <div className="assistant-message-label">
+                      {message.role === 'user'
+                        ? 'You'
+                        : 'AICHurn Assistant'}
+                    </div>
+
+                    <div className="assistant-message-text">
+                      {message.text}
+                    </div>
+
+                    {message.basis && (
+                      <div className="assistant-message-basis">
+                        Data basis: {message.basis}
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {assistantBusy && (
+                  <div className="assistant-thinking" role="status">
+                    <span className="assistant-status-dot" />
+                    Analysing your data...
+                  </div>
+                )}
+              </div>
+
+              {assistantError && (
+                <div className="assistant-error" role="alert">
+                  {assistantError}
+                </div>
+              )}
+
+              <form
+                className="assistant-compose"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void submitAssistantQuestion();
+                }}
+              >
+                <input
+                  value={assistantQuestion}
+                  onChange={(event) =>
+                    setAssistantQuestion(event.target.value)
+                  }
+                  placeholder="Ask about churn risk, inactivity, or a customer ID..."
+                  aria-label="Ask AICHurn Assistant a question"
+                  maxLength={1000}
+                  disabled={assistantBusy}
+                />
+
+                <button
+                  type="submit"
+                  className="button-primary assistant-send"
+                  disabled={
+                    assistantBusy || !assistantQuestion.trim()
+                  }
+                >
+                  <Send size={16} />
+                  Send
+                </button>
+              </form>
+
+              <p className="assistant-disclaimer">
+                Answers depend on available saved predictions and usage
+                records. Risk scores are estimates, not proof of why a
+                customer may churn.
+              </p>
+            </section>
           )}
 
           <footer className="page-footer">

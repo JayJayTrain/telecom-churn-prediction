@@ -182,6 +182,7 @@ export function getPredictionDownloadUrl(filename: string) {
 // Subscriber Registry types
 export type SubscriberProfile = {
   customer_id?: string;
+  phone_number: string | null;
   date_of_birth: string | null;
   tenure_months: number | null;
   customer_type: string | null;
@@ -230,6 +231,7 @@ export type SubscriberDetail = {
 };
 
 export type SubscriberProfileUpdate = {
+  phone_number: string | null;
   date_of_birth: string | null;
   tenure_months: number | null;
   customer_type: string | null;
@@ -260,5 +262,19 @@ export async function saveSubscriberProfile(
     `/customers/${encodeURIComponent(customerId.trim())}/profile`,
     profile,
   );
+  return response.data;
+}
+
+
+export type AssistantAnswer = {
+  question: string;
+  answer: string;
+  data_basis: string;
+};
+
+export async function askAssistant(question: string) {
+  const response = await api.post<AssistantAnswer>('/assistant/ask', {
+    question,
+  });
   return response.data;
 }

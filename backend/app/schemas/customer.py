@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class CustomerProfileUpdate(BaseModel):
+    phone_number: Optional[str] = Field(default=None, max_length=32)
     date_of_birth: Optional[date] = None
     tenure_months: Optional[int] = Field(default=None, ge=0, le=1200)
     customer_type: Optional[str] = Field(default=None, max_length=50)

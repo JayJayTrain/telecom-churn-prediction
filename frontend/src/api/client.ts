@@ -273,8 +273,11 @@ export type AssistantAnswer = {
 };
 
 export async function askAssistant(question: string) {
-  const response = await api.post<AssistantAnswer>('/assistant/ask', {
-    question,
-  });
+  const response = await api.post<AssistantAnswer>(
+    '/assistant/ask',
+    { question },
+    { timeout: 120000 }
+  );
+
   return response.data;
 }
